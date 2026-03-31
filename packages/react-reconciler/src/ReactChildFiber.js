@@ -508,33 +508,22 @@ function createChildReconciler(
     return clone;
   }
 
-  function placeChild(
-    newFiber: Fiber,
-    lastPlacedIndex: number,
-    newIndex: number,
-  ): number {
+  function placeChild(newFiber: Fiber, newIndex: number) {
     newFiber.index = newIndex;
     if (!shouldTrackSideEffects) {
       // During hydration, the useId algorithm needs to know which fibers are
       // part of a list of children (arrays, iterators).
       newFiber.flags |= Forked;
-      return lastPlacedIndex;
+      return;
     }
     const current = newFiber.alternate;
     if (current !== null) {
-      const oldIndex = current.index;
-      if (oldIndex < lastPlacedIndex) {
-        // This is a move.
-        newFiber.flags |= Placement | PlacementDEV;
-        return lastPlacedIndex;
-      } else {
-        // This item can stay in place.
-        return oldIndex;
-      }
+      // This is a move. Move it in applyMovingChildren.
+      return;
     } else {
       // This is an insertion.
       newFiber.flags |= Placement | PlacementDEV;
-      return lastPlacedIndex;
+      return;
     }
   }
 
@@ -1169,6 +1158,91 @@ function createChildReconciler(
     return knownKeys;
   }
 
+  function applyMovingChildren(resultingFirstChild: Fiber | null) {
+    if (!shouldTrackSideEffects || !resultingFirstChild) {
+      // Noop.
+      return null;
+    }
+
+    let a = [];
+    const b = [];
+
+    let next = resultingFirstChild;
+
+    do {
+      if (!next) {
+        break;
+      } else if (
+        !(next.flags & Placement) &&
+        next.alternate !== null &&
+        next.key !== null
+      ) {
+        if (next.index !== next.alternate.index) {
+          a.push(next.alternate);
+          b.push(next);
+        }
+      }
+      next = next.sibling;
+    } while (true);
+
+    if (!b.length) return null;
+
+    a = a.sort((oldFiberA, oldFiberB) => oldFiberA.index - oldFiberB.index);
+
+    const bLength = b.length;
+    let aEnd = a.length;
+    let bEnd = bLength;
+    let aStart = 0;
+    let bStart = 0;
+    let map = null;
+
+    while (aStart < aEnd || bStart < bEnd) {
+      if ((a[aStart] && a[aStart].key) === (b[bStart] && b[bStart].key)) {
+        aStart++;
+        bStart++;
+        continue;
+      }
+      while (
+        (a[aEnd - 1] && a[aEnd - 1].key) === (b[bEnd - 1] && b[bEnd - 1].key)
+      ) {
+        aEnd--;
+        bEnd--;
+      }
+      if (aEnd === aStart) {
+        while (bStart < bEnd) b[bStart++].flags |= Placement | PlacementDEV;
+      } else if (bEnd === bStart) {
+        break;
+      } else {
+        if (!map) {
+          map = new Map();
+          let i = bStart;
+          while (i < bEnd) map.set(b[i].key, i++);
+        }
+
+        const index = a[aStart] && map.get(a[aStart].key);
+        if (bStart < index && index < bEnd) {
+          let i = aStart;
+          let sequence = 1;
+          let t;
+          while (++i < aEnd && i < bEnd) {
+            if ((t = map.get(a[i].key)) == null || t !== index + sequence) {
+              break;
+            }
+
+            sequence++;
+          }
+          if (sequence > index - bStart) {
+            while (bStart < index)
+              b[bStart++].flags |= Placement | PlacementDEV;
+          } else {
+            b[bStart++].flags |= Placement | PlacementDEV;
+            aStart++;
+          }
+        } else aStart++;
+      }
+    }
+  }
+
   function reconcileChildrenArray(
     returnFiber: Fiber,
     currentFirstChild: Fiber | null,
@@ -1200,7 +1274,6 @@ function createChildReconciler(
     let previousNewFiber: Fiber | null = null;
 
     let oldFiber = currentFirstChild;
-    let lastPlacedIndex = 0;
     let newIdx = 0;
     let nextOldFiber = null;
     for (; oldFiber !== null && newIdx < newChildren.length; newIdx++) {
@@ -1243,7 +1316,7 @@ function createChildReconciler(
           deleteChild(returnFiber, oldFiber);
         }
       }
-      lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
+      placeChild(newFiber, newIdx);
       if (previousNewFiber === null) {
         // TODO: Move out of the loop. This only happens for the first run.
         resultingFirstChild = newFiber;
@@ -1265,6 +1338,7 @@ function createChildReconciler(
         const numberOfForks = newIdx;
         pushTreeFork(returnFiber, numberOfForks);
       }
+      applyMovingChildren(resultingFirstChild);
       return resultingFirstChild;
     }
 
@@ -1284,7 +1358,7 @@ function createChildReconciler(
             knownKeys,
           );
         }
-        lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
+        placeChild(newFiber, newIdx);
         if (previousNewFiber === null) {
           // TODO: Move out of the loop. This only happens for the first run.
           resultingFirstChild = newFiber;
@@ -1297,6 +1371,7 @@ function createChildReconciler(
         const numberOfForks = newIdx;
         pushTreeFork(returnFiber, numberOfForks);
       }
+      applyMovingChildren(resultingFirstChild);
       return resultingFirstChild;
     }
 
@@ -1340,7 +1415,7 @@ function createChildReconciler(
             }
           }
         }
-        lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
+        placeChild(newFiber, newIdx);
         if (previousNewFiber === null) {
           resultingFirstChild = newFiber;
         } else {
@@ -1360,6 +1435,7 @@ function createChildReconciler(
       const numberOfForks = newIdx;
       pushTreeFork(returnFiber, numberOfForks);
     }
+    applyMovingChildren(resultingFirstChild);
     return resultingFirstChild;
   }
 
@@ -1499,7 +1575,6 @@ function createChildReconciler(
     let previousNewFiber: Fiber | null = null;
 
     let oldFiber = currentFirstChild;
-    let lastPlacedIndex = 0;
     let newIdx = 0;
     let nextOldFiber = null;
 
@@ -1545,7 +1620,7 @@ function createChildReconciler(
           deleteChild(returnFiber, oldFiber);
         }
       }
-      lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
+      placeChild(newFiber, newIdx);
       if (previousNewFiber === null) {
         // TODO: Move out of the loop. This only happens for the first run.
         resultingFirstChild = newFiber;
@@ -1567,6 +1642,7 @@ function createChildReconciler(
         const numberOfForks = newIdx;
         pushTreeFork(returnFiber, numberOfForks);
       }
+      applyMovingChildren(resultingFirstChild);
       return resultingFirstChild;
     }
 
@@ -1586,7 +1662,7 @@ function createChildReconciler(
             knownKeys,
           );
         }
-        lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
+        placeChild(newFiber, newIdx);
         if (previousNewFiber === null) {
           // TODO: Move out of the loop. This only happens for the first run.
           resultingFirstChild = newFiber;
@@ -1599,6 +1675,7 @@ function createChildReconciler(
         const numberOfForks = newIdx;
         pushTreeFork(returnFiber, numberOfForks);
       }
+      applyMovingChildren(resultingFirstChild);
       return resultingFirstChild;
     }
 
@@ -1642,7 +1719,7 @@ function createChildReconciler(
             }
           }
         }
-        lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
+        placeChild(newFiber, newIdx);
         if (previousNewFiber === null) {
           resultingFirstChild = newFiber;
         } else {
@@ -1662,6 +1739,7 @@ function createChildReconciler(
       const numberOfForks = newIdx;
       pushTreeFork(returnFiber, numberOfForks);
     }
+    applyMovingChildren(resultingFirstChild);
     return resultingFirstChild;
   }
 

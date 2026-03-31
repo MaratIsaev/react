@@ -330,6 +330,20 @@ function getHostSibling(fiber: Fiber): ?Instance {
   // TODO: Find a more efficient way to do this.
   let node: Fiber = fiber;
   siblings: while (true) {
+    if (
+      node.return !== null &&
+      node.sibling !== null &&
+      node.sibling.return === node.return &&
+      node.return.alternate !== null &&
+      node.return.alternate.child === null
+    ) {
+      if (isHostParent(node.return)) {
+        return null;
+      } else {
+        node = node.return;
+        continue siblings;
+      }
+    }
     // If we didn't find anything, let's try the next sibling.
     while (node.sibling === null) {
       if (node.return === null || isHostParent(node.return)) {

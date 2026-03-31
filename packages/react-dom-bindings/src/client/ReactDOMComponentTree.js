@@ -82,11 +82,19 @@ export function detachDeletedInstance(node: Instance): void {
   }
   // TODO: This function is only called on host components. I don't think all of
   // these fields are relevant.
-  delete (node: any)[internalInstanceKey];
-  delete (node: any)[internalPropsKey];
-  delete (node: any)[internalEventHandlersKey];
-  delete (node: any)[internalEventHandlerListenersKey];
-  delete (node: any)[internalEventHandlesSetKey];
+  // eslint-disable-next-line ft-flow/no-unused-expressions
+  (node: any)[internalInstanceKey] && (node[internalInstanceKey] = undefined);
+  // eslint-disable-next-line ft-flow/no-unused-expressions
+  (node: any)[internalPropsKey] && (node[internalPropsKey] = undefined);
+  // eslint-disable-next-line ft-flow/no-unused-expressions
+  (node: any)[internalEventHandlersKey] &&
+    (node[internalEventHandlersKey] = undefined);
+  // eslint-disable-next-line ft-flow/no-unused-expressions
+  (node: any)[internalEventHandlerListenersKey] &&
+    (node[internalEventHandlerListenersKey] = undefined);
+  // eslint-disable-next-line ft-flow/no-unused-expressions
+  (node: any)[internalEventHandlesSetKey] &&
+    (node[internalEventHandlesSetKey] = undefined);
 }
 
 export function precacheFiberNode(
